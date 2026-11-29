@@ -134,6 +134,9 @@
     <string name="pref_webdav_password_summ">Enter your WebDAV account password</string>
     <string name="pref_webdav_folder">WebDAV data folder</string>
     <string name="pref_webdav_folder_summ">The application will store the data in this folder</string>
+    <!-- KMK -->
+    <string name="webdav_weak_etag_error">This WebDAV server did not provide a strong ETag, even after retrying without compression. Your local library is unchanged and no backup was uploaded. Ask your server administrator to enable strong ETags for WebDAV and check reverse proxy settings, or use another sync service.</string>
+    <!-- KMK END -->
     <!-- Advanced section -->
     <string name="pref_clean_invalid_downloads">Clean invalid downloads</string>
     <string name="pref_clean_invalid_downloads_summary">Find and remove all downloads, files, folders which are not saved in your library</string>
@@ -180,6 +183,7 @@
     <string name="option_label_library_update_errors">Library update errors</string>
     <string name="label_library_update_errors">Library update errors (%d)</string>
     <string name="info_empty_library_update_errors">You have no library update errors.</string>
+    <string name="library_update_error_timeout">Timed out after %d minutes while fetching updates from the source</string>
     <string name="action_scroll_to_top">Scroll to top</string>
     <string name="action_scroll_to_bottom">Scroll to bottom</string>
     <string name="action_scroll_to_previous">Scroll to previous</string>
@@ -192,6 +196,7 @@
     <string name="current_">Current: %1$s</string>
     <string name="migrationConfigScreen_smartSearchSingleEntryTitle">Use smart search</string>
     <string name="migrationConfigScreen_smartSearchSingleEntrySubtitle">If enabled, automatically picks the best match result. Otherwise, shows all search results for manual selection.</string>
+    <string name="migration_failed">Could not migrate %1$s</string>
     <!-- Misc -->
     <string name="job_failed_schedule_update_check">Failed to schedule automatic library update: %s</string>
     <string name="job_failed_schedule_backup_check">Failed to schedule automatic backup: %s</string>

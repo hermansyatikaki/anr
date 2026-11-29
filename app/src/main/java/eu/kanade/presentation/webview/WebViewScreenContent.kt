@@ -2,7 +2,10 @@ package eu.kanade.presentation.webview
 
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
+import android.view.ViewGroup
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
@@ -111,8 +114,22 @@ fun WebViewScreenContent(
     var isRendererGone by remember { mutableStateOf(false) }
     // KMK <--
 
+    val ownedWebViews = remember { mutableSetOf<WebView>() }
+    val releaseHandler = remember { Handler(Looper.getMainLooper()) }
+
+    fun releaseWebView(webView: WebView) {
+        if (!ownedWebViews.remove(webView)) return
+        releaseHandler.post {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+    }
+
     DisposableEffect(Unit) {
-        onDispose { isActive = false }
+        onDispose {
+            isActive = false
+            ownedWebViews.toList().forEach(::releaseWebView)
+        }
     }
 
     val headersHost = remember { url.toUri().host }
@@ -198,7 +215,7 @@ fun WebViewScreenContent(
                 resultMsg: Message,
             ): Boolean {
                 // if it wasn't initiated by a user gesture, we should ignore it like a normal browser would
-                if (isUserGesture) {
+                if (isActive && !isRendererGone && isUserGesture) {
                     windowStack.push(WebViewWindow(resultMsg, WebViewNavigator(coroutineScope)))
                     return true
                 }
@@ -385,7 +402,7 @@ fun WebViewScreenContent(
                     if (window == null) {
                         // If we couldn't find any window on the stack that owns this WebView, it means that we can
                         // safely dispose of it because the window containing it has been closed.
-                        webView.destroy()
+                        releaseWebView(webView)
                     } else {
                         // The composable is being disposed but the WebView object is not.
                         // When the WebView element is recomposed, we will want the WebView to resume from its state
@@ -398,6 +415,7 @@ fun WebViewScreenContent(
                 factory = { context ->
                     currentWindow.webView
                         ?: WebView(context).also { webView ->
+                            ownedWebViews.add(webView)
                             currentWindow.webView = webView
                             currentWindow.popupMessage?.let {
                                 initializePopup(webView, it)
