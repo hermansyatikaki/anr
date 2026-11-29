@@ -152,6 +152,7 @@ fun MangaScreen(
 
     // For tags menu
     onTagSearch: (String) -> Unit,
+    onSourceTagSearch: ((String) -> Unit)?,
 
     onFilterButtonClicked: () -> Unit,
     onRefresh: () -> Unit,
@@ -232,6 +233,7 @@ fun MangaScreen(
             onWebViewLongClicked = onWebViewLongClicked,
             onTrackingClicked = onTrackingClicked,
             onTagSearch = onTagSearch,
+            onSourceTagSearch = onSourceTagSearch,
             onCopyTagToClipboard = onCopyTagToClipboard,
             onFilterClicked = onFilterButtonClicked,
             onRefresh = onRefresh,
@@ -294,6 +296,7 @@ fun MangaScreen(
             onWebViewLongClicked = onWebViewLongClicked,
             onTrackingClicked = onTrackingClicked,
             onTagSearch = onTagSearch,
+            onSourceTagSearch = onSourceTagSearch,
             onCopyTagToClipboard = onCopyTagToClipboard,
             onFilterButtonClicked = onFilterButtonClicked,
             onRefresh = onRefresh,
@@ -361,6 +364,7 @@ private fun MangaScreenSmallImpl(
 
     // For tags menu
     onTagSearch: (String) -> Unit,
+    onSourceTagSearch: ((String) -> Unit)?,
     onCopyTagToClipboard: (tag: String) -> Unit,
 
     onFilterClicked: () -> Unit,
@@ -684,6 +688,7 @@ private fun MangaScreenSmallImpl(
                             tagsProvider = { state.manga.genre },
                             notes = state.manga.notes,
                             onTagSearch = onTagSearch,
+                            onSourceTagSearch = onSourceTagSearch,
                             onCopyTagToClipboard = onCopyTagToClipboard,
                             onEditNotes = onEditNotesClicked,
                             // SY -->
@@ -701,31 +706,29 @@ private fun MangaScreenSmallImpl(
                         state.manga.source != MERGED_SOURCE_ID
                     ) {
                         if (expandRelatedMangas) {
-                            if (state.relatedMangasSorted?.isNotEmpty() != false) {
-                                item { HorizontalDivider() }
-                                item(
-                                    key = MangaScreenItem.RELATED_MANGAS,
-                                    contentType = MangaScreenItem.RELATED_MANGAS,
-                                ) {
-                                    Column {
-                                        RelatedMangaTitle(
-                                            title = stringResource(KMR.strings.pref_source_related_mangas),
-                                            subtitle = null,
-                                            onClick = onRelatedMangasScreenClick,
-                                            onLongClick = null,
-                                            modifier = Modifier
-                                                .padding(horizontal = MaterialTheme.padding.medium),
-                                        )
-                                        RelatedMangasRow(
-                                            relatedMangas = state.relatedMangasSorted,
-                                            getMangaState = getMangaState,
-                                            onMangaClick = onRelatedMangaClick,
-                                            onMangaLongClick = onRelatedMangaLongClick,
-                                        )
-                                    }
+                            item { HorizontalDivider() }
+                            item(
+                                key = MangaScreenItem.RELATED_MANGAS,
+                                contentType = MangaScreenItem.RELATED_MANGAS,
+                            ) {
+                                Column {
+                                    RelatedMangaTitle(
+                                        title = stringResource(KMR.strings.pref_source_related_mangas),
+                                        subtitle = null,
+                                        onClick = onRelatedMangasScreenClick,
+                                        onLongClick = null,
+                                        modifier = Modifier
+                                            .padding(horizontal = MaterialTheme.padding.medium),
+                                    )
+                                    RelatedMangasRow(
+                                        relatedMangas = state.relatedMangasSorted,
+                                        getMangaState = getMangaState,
+                                        onMangaClick = onRelatedMangaClick,
+                                        onMangaLongClick = onRelatedMangaLongClick,
+                                    )
                                 }
-                                item { HorizontalDivider() }
                             }
+                            item { HorizontalDivider() }
                         } else if (!showRelatedMangasInOverflow) {
                             item(
                                 key = MangaScreenItem.RELATED_MANGAS,
@@ -821,6 +824,7 @@ private fun MangaScreenLargeImpl(
 
     // For tags menu
     onTagSearch: (String) -> Unit,
+    onSourceTagSearch: ((String) -> Unit)?,
     onCopyTagToClipboard: (tag: String) -> Unit,
 
     onFilterButtonClicked: () -> Unit,
@@ -1116,6 +1120,7 @@ private fun MangaScreenLargeImpl(
                             tagsProvider = { state.manga.genre },
                             notes = state.manga.notes,
                             onTagSearch = onTagSearch,
+                            onSourceTagSearch = onSourceTagSearch,
                             onCopyTagToClipboard = onCopyTagToClipboard,
                             onEditNotes = onEditNotesClicked,
                             // SY -->
@@ -1164,31 +1169,29 @@ private fun MangaScreenLargeImpl(
                                 state.manga.source != MERGED_SOURCE_ID
                             ) {
                                 if (expandRelatedMangas) {
-                                    if (state.relatedMangasSorted?.isNotEmpty() != false) {
-                                        item(
-                                            key = MangaScreenItem.RELATED_MANGAS,
-                                            contentType = MangaScreenItem.RELATED_MANGAS,
-                                        ) {
-                                            Column {
-                                                RelatedMangaTitle(
-                                                    title = stringResource(KMR.strings.pref_source_related_mangas)
-                                                        .uppercase(),
-                                                    subtitle = null,
-                                                    onClick = onRelatedMangasScreenClick,
-                                                    onLongClick = null,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = MaterialTheme.padding.medium),
-                                                )
-                                                RelatedMangasRow(
-                                                    relatedMangas = state.relatedMangasSorted,
-                                                    getMangaState = getMangaState,
-                                                    onMangaClick = onRelatedMangaClick,
-                                                    onMangaLongClick = onRelatedMangaLongClick,
-                                                )
-                                            }
+                                    item(
+                                        key = MangaScreenItem.RELATED_MANGAS,
+                                        contentType = MangaScreenItem.RELATED_MANGAS,
+                                    ) {
+                                        Column {
+                                            RelatedMangaTitle(
+                                                title = stringResource(KMR.strings.pref_source_related_mangas)
+                                                    .uppercase(),
+                                                subtitle = null,
+                                                onClick = onRelatedMangasScreenClick,
+                                                onLongClick = null,
+                                                modifier = Modifier
+                                                    .padding(horizontal = MaterialTheme.padding.medium),
+                                            )
+                                            RelatedMangasRow(
+                                                relatedMangas = state.relatedMangasSorted,
+                                                getMangaState = getMangaState,
+                                                onMangaClick = onRelatedMangaClick,
+                                                onMangaLongClick = onRelatedMangaLongClick,
+                                            )
                                         }
-                                        item { HorizontalDivider() }
                                     }
+                                    item { HorizontalDivider() }
                                 } else if (!showRelatedMangasInOverflow) {
                                     item(
                                         key = MangaScreenItem.RELATED_MANGAS,

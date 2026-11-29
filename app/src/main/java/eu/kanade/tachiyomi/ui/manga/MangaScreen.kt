@@ -331,6 +331,11 @@ class MangaScreen(
                 }
             },
             onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
+            onSourceTagSearch = if (!successState.source.isLocalOrStub() && successState.mergedData == null) {
+                { genre -> navigator.push(BrowseSourceScreen(successState.source.id, null, initialGenre = genre)) }
+            } else {
+                null
+            },
             onFilterButtonClicked = screenModel::showSettingsDialog,
             onRefresh = screenModel::fetchAllFromSource,
             onContinueReading = { continueReading(context, screenModel.getNextUnreadChapter()) },

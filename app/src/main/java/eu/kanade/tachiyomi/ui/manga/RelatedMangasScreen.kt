@@ -55,14 +55,14 @@ fun RelatedMangasScreen(
                     onChangeCategoryClick = bulkFavoriteScreenModel::addFavorite,
                     onSelectAll = {
                         successState.relatedMangasSorted?.let { result ->
-                            result.map { it as RelatedManga.Success }
+                            result.filterIsInstance<RelatedManga.Success>()
                                 .flatMap { it.mangaList }
                                 .forEach { bulkFavoriteScreenModel.select(it) }
                         }
                     },
                     onReverseSelection = {
                         successState.relatedMangasSorted?.let { result ->
-                            result.map { it as RelatedManga.Success }
+                            result.filterIsInstance<RelatedManga.Success>()
                                 .flatMap { it.mangaList }
                                 .let { bulkFavoriteScreenModel.reverseSelection(it) }
                         }
@@ -103,7 +103,16 @@ fun RelatedMangasScreen(
                 }
             },
             onKeywordClick = { query ->
-                navigator.push(BrowseSourceScreen(successState.source.id, query))
+                val isGenre = successState.relatedMangasSorted.orEmpty()
+                    .filterIsInstance<RelatedManga.Success>()
+                    .any { it.keyword == query && it.isGenre }
+                navigator.push(
+                    BrowseSourceScreen(
+                        successState.source.id,
+                        query.takeUnless { isGenre },
+                        initialGenre = query.takeIf { isGenre },
+                    ),
+                )
             },
             onKeywordLongClick = { query ->
                 navigator.push(GlobalSearchScreen(query))

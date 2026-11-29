@@ -26,12 +26,32 @@ jobs:
           distribution: temurin
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
       - name: Build release
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -Parm-only --no-daemon
+      - name: Verify ARM APK outputs
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from zipfile import ZipFile
+          apks = sorted(Path("app/build/outputs/apk/release").glob("*.apk"))
+          expected = {"arm64-v8a", "armeabi-v7a"}
+          actual = set()
+          assert len(apks) == 2, [apk.name for apk in apks]
+          for apk in apks:
+              abi = next((item for item in expected if f"-{item}-" in apk.name), None)
+              assert abi is not None and abi not in actual, apk.name
+              with ZipFile(apk) as archive:
+                  libraries = {name.split("/")[1] for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")}
+                  assert libraries == {abi}, (apk.name, libraries)
+              actual.add(abi)
+          assert actual == expected, actual
+          PYTHON
       - name: Upload unsigned APKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Komikku-release-unsigned
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            app/build/outputs/apk/release/*-arm64-v8a-release-unsigned.apk
+            app/build/outputs/apk/release/*-armeabi-v7a-release-unsigned.apk
           if-no-files-found: error
       - name: Run release unit tests
-        run: ./gradlew testReleaseUnitTest --no-daemon
+        run: ./gradlew testReleaseUnitTest -Parm-only --no-daemon

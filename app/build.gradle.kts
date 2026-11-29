@@ -26,7 +26,7 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.komikku"
+        applicationId = "miku.komikku"
 
         versionCode = 82
         versionName = "1.14.2"
@@ -107,9 +107,11 @@ android {
     splits {
         abi {
             isEnable = true
-            isUniversalApk = true
+            val armOnly = project.hasProperty("arm-only")
+            isUniversalApk = !armOnly
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            include("armeabi-v7a", "arm64-v8a")
+            if (!armOnly) include("x86", "x86_64")
         }
     }
 

@@ -356,6 +356,7 @@ fun ExpandableMangaDescription(
     tagsProvider: () -> List<String>?,
     notes: String,
     onTagSearch: (String) -> Unit,
+    onSourceTagSearch: ((String) -> Unit)?,
     onCopyTagToClipboard: (tag: String) -> Unit,
     onEditNotes: () -> Unit,
     // SY -->
@@ -407,6 +408,15 @@ fun ExpandableMangaDescription(
                             showMenu = false
                         },
                     )
+                    if (onSourceTagSearch != null) {
+                        DropdownMenuItem(
+                            text = { Text(text = stringResource(KMR.strings.action_search_in_current_source)) },
+                            onClick = {
+                                onSourceTagSearch(tagSelected)
+                                showMenu = false
+                            },
+                        )
+                    }
                     // SY -->
                     DropdownMenuItem(
                         text = { Text(text = stringResource(MR.strings.action_global_search)) },
