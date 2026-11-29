@@ -1,6 +1,7 @@
 package mihon.domain.source.interactor
 
 import eu.kanade.domain.chapter.interactor.SyncChaptersWithSource
+import eu.kanade.domain.chapter.model.copyFromSChapter
 import eu.kanade.domain.chapter.model.toSChapter
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
@@ -12,6 +13,8 @@ import eu.kanade.tachiyomi.source.online.all.EHentai
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import mihon.domain.source.models.RemoteMangaUpdate
@@ -115,9 +118,30 @@ class UpdateMangaFromRemote(
         fetchTimeout: Duration? = null,
         // KMK <--
     ): Result<RemoteMangaUpdate> {
+        return withMangaUpdateLock(manga.id) {
+            updateLocked(source, manga, fetchDetails, fetchChapters, manualFetch, fetchWindow, throttleFunc, fetchTimeout)
+        }
+    }
+
+    private suspend fun updateLocked(
+        source: Source,
+        manga: Manga,
+        fetchDetails: Boolean,
+        fetchChapters: Boolean,
+        manualFetch: Boolean,
+        fetchWindow: Pair<Long, Long>,
+        throttleFunc: suspend () -> Unit,
+        fetchTimeout: Duration?,
+    ): Result<RemoteMangaUpdate> {
         return try {
             val chapters = chapterRepository.getChapterByMangaId(manga.id)
                 .sortedBy { it.sourceOrder }
+            val sourceChapters = chapters.map(Chapter::toSChapter)
+            val previousChapters = if (!fetchChapters && !manualFetch) {
+                sourceChapters.map { Chapter.create().copyFromSChapter(it) }
+            } else {
+                null
+            }
             // KMK -->
             val update = withFetchTimeout(fetchTimeout) {
                 // KMK <--
@@ -126,7 +150,7 @@ class UpdateMangaFromRemote(
                     if (source is EHentai) {
                         source.getMangaUpdate(
                             manga = manga.toSManga(),
-                            chapters = chapters.map(Chapter::toSChapter),
+                            chapters = sourceChapters,
                             fetchDetails = fetchDetails,
                             fetchChapters = fetchChapters,
                             throttleFunc = throttleFunc,
@@ -135,7 +159,7 @@ class UpdateMangaFromRemote(
                         // SY <--
                         source.getMangaUpdate(
                             manga = manga.toSManga(),
-                            chapters = chapters.map(Chapter::toSChapter),
+                            chapters = sourceChapters,
                             fetchDetails = fetchDetails,
                             fetchChapters = fetchChapters,
                         )
@@ -150,7 +174,10 @@ class UpdateMangaFromRemote(
                 val newChapters = if (source is MergedSource) {
                     source.fetchChaptersAndSync(manga, downloadChapters = manualFetch)
                     // KMK -->
-                } else if (!fetchChapters && update.chapters.isEmpty()) {
+                } else if (
+                    !fetchChapters && (update.chapters.isEmpty() ||
+                        (previousChapters != null && update.chapters.map { Chapter.create().copyFromSChapter(it) } == previousChapters))
+                ) {
                     // Chapters weren't fetched, so these are the manga's DB chapters, not the source's: none means
                     // the manga hasn't fetched any yet, not that the source has none. Syncing them would only throw
                     // NoChaptersException after the details above were saved.
@@ -175,6 +202,28 @@ class UpdateMangaFromRemote(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
             Result.failure(e)
+        }
+    }
+
+    private class MangaUpdateLock {
+        val mutex = Mutex()
+        var users = 0
+    }
+
+    private companion object {
+        val mangaUpdateLocks = mutableMapOf<Long, MangaUpdateLock>()
+    }
+
+    private suspend fun <T> withMangaUpdateLock(mangaId: Long, block: suspend () -> T): T {
+        val entry = synchronized(mangaUpdateLocks) {
+            mangaUpdateLocks.getOrPut(mangaId) { MangaUpdateLock() }.also { it.users++ }
+        }
+        try {
+            return entry.mutex.withLock { block() }
+        } finally {
+            synchronized(mangaUpdateLocks) {
+                if (--entry.users == 0) mangaUpdateLocks.remove(mangaId)
+            }
         }
     }
 

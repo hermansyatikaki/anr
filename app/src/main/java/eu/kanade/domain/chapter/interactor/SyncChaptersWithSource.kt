@@ -230,13 +230,15 @@ class SyncChaptersWithSource(
         }
         // <-- EXH
 
+        if (updatedToAdd.isNotEmpty()) {
+            val inserted = chapterRepository.addAll(updatedToAdd)
+            check(inserted.size == updatedToAdd.size) { "Failed to save all fetched chapters" }
+            updatedToAdd = inserted
+        }
+
         if (removedChapters.isNotEmpty()) {
             val toDeleteIds = removedChapters.map { it.id }
             chapterRepository.removeChaptersWithIds(toDeleteIds)
-        }
-
-        if (updatedToAdd.isNotEmpty()) {
-            updatedToAdd = chapterRepository.addAll(updatedToAdd)
         }
 
         if (updatedChapters.isNotEmpty()) {
