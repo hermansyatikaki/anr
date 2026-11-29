@@ -16,10 +16,15 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
@@ -131,6 +136,46 @@ class UpdateMangaFromRemoteTest {
         coVerify(exactly = 1) { syncChaptersWithSource.await(any(), any(), any(), any(), any()) }
     }
     // KMK <--
+
+    @Test
+    fun `metadata only refresh does not resync unchanged chapters`() = runBlocking<Unit> {
+        coEvery { chapterRepository.getChapterByMangaId(any(), any()) } returns listOf(
+            Chapter.create().copy(id = 1L, mangaId = manga.id, url = "/chapter/1", name = "Chapter 1"),
+        )
+        val source = mockk<Source> {
+            coEvery { getMangaUpdate(any(), any(), true, false) } answers { SMangaUpdate(firstArg(), secondArg()) }
+        }
+        updateMangaFromRemote(source, manga, fetchDetails = true).isSuccess shouldBe true
+        coVerify(exactly = 0) { syncChaptersWithSource.await(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `same manga updates wait for the earlier fetch to finish`() = runBlocking<Unit> {
+        withTimeout(10.seconds) {
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val source = mockk<Source> {
+                coEvery { getMangaUpdate(any(), any(), false, true) } coAnswers {
+                    firstStarted.complete(Unit)
+                    releaseFirst.await()
+                    SMangaUpdate(firstArg(), secondArg())
+                }
+            }
+            val first = async { updateMangaFromRemote(source, manga, fetchChapters = true) }
+            firstStarted.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) {
+                updateMangaFromRemote(source, manga, fetchChapters = true)
+            }
+            try {
+                coVerify(exactly = 1) { source.getMangaUpdate(any(), any(), false, true) }
+            } finally {
+                releaseFirst.complete(Unit)
+            }
+            first.await().isSuccess shouldBe true
+            second.await().isSuccess shouldBe true
+            coVerify(exactly = 2) { source.getMangaUpdate(any(), any(), false, true) }
+        }
+    }
 
     private companion object {
         const val SOURCE_URL = "https://source.example/cover.jpg"
