@@ -103,6 +103,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import logcat.LogPriority
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.manga.model.toDomainManga
@@ -128,6 +129,7 @@ import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
+import tachiyomi.domain.chapter.service.missingChaptersCount
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.libraryUpdateError.interactor.DeleteLibraryUpdateErrors
 import tachiyomi.domain.libraryUpdateError.interactor.InsertLibraryUpdateErrors
@@ -289,6 +291,7 @@ class MangaScreenModel(
         val flatMetadata: FlatMetadata?,
         val mergedData: MergedMangaData? = null,
         val pagePreviewsState: PagePreviewState = PagePreviewState.Loading,
+        val missingChapterCount: Int = 0,
     ) {
         constructor(pair: Pair<Manga, List<Chapter>>, flatMetadata: FlatMetadata?) :
             this(pair.first, pair.second, flatMetadata)
@@ -306,6 +309,8 @@ class MangaScreenModel(
             }
         }
     }
+
+    private val suggestionsMutex = Mutex()
 
     init {
         screenModelScope.launchIO {
@@ -372,16 +377,30 @@ class MangaScreenModel(
                 ) { state, mergedData ->
                     state.copy(mergedData = mergedData)
                 }
+                .combine(
+                    getMangaAndChapters.subscribe(mangaId, applyFilter = false)
+                        .combine(
+                            getMergedChaptersByMangaId.subscribe(mangaId, dedupe = false, applyFilter = false),
+                        ) { (manga, chapters), merged ->
+                            val allChapters = if (manga.source == MERGED_SOURCE_ID) merged else chapters
+                            allChapters.map { it.chapterNumber }.missingChaptersCount()
+                        }
+                        .distinctUntilChanged(),
+                ) { state, count ->
+                    state.copy(missingChapterCount = count)
+                }
                 .combine(downloadCache.changes) { state, _ -> state }
                 .combine(downloadManager.queueState) { state, _ -> state }
                 // SY <--
                 .flowWithLifecycle(lifecycle)
-                .collectLatest { (manga, chapters /* SY --> */, flatMetadata, mergedData /* SY <-- */) ->
+                .collectLatest { combined ->
+                    val (manga, chapters, flatMetadata, mergedData) = combined
                     val chapterItems = chapters.toChapterListItems(manga /* SY --> */, mergedData /* SY <-- */)
                     updateSuccessState {
                         it.copy(
                             manga = manga,
                             chapters = chapterItems,
+                            missingChapterCount = combined.missingChapterCount,
                             // SY -->
                             meta = raiseMetadata(flatMetadata, it.source),
                             mergedData = mergedData,
@@ -447,6 +466,12 @@ class MangaScreenModel(
                 getMangaAndChapters.awaitChapters(mangaId, applyFilter = true)
             }
                 .toChapterListItems(manga, mergedData)
+            val allChapters = if (manga.source == MERGED_SOURCE_ID) {
+                getMergedChaptersByMangaId.await(mangaId, dedupe = false, applyFilter = false)
+            } else {
+                getMangaAndChapters.awaitChapters(mangaId, applyFilter = false)
+            }
+            val missingChapterCount = allChapters.map { it.chapterNumber }.missingChaptersCount()
             val meta = getFlatMetadata.await(mangaId)
             // SY <--
 
@@ -467,6 +492,7 @@ class MangaScreenModel(
                     source = source,
                     isFromSource = isFromSource,
                     chapters = chapters,
+                    missingChapterCount = missingChapterCount,
                     // SY -->
                     availableScanlators = if (manga.source == MERGED_SOURCE_ID) {
                         getAvailableScanlators.awaitMerge(mangaId)
@@ -1161,75 +1187,91 @@ class MangaScreenModel(
         if ((!onDemand && !expandRelatedMangas) || manga?.source == MERGED_SOURCE_ID) return
 
         val state = successState ?: return
-        if (state.isRelatedMangasFetched == false) return
         if (state.source is StubSource || !sourcePreferences.relatedMangas().get()) return
-        updateSuccessState { it.copy(isRelatedMangasFetched = false, relatedMangaCollection = null) }
-
-        fun exceptionHandler(e: Throwable) {
-            logcat(LogPriority.ERROR, e)
-            val message = with(context) { e.formattedMessage }
-            screenModelScope.launch {
-                snackbarHostState.showSnackbar(message = message)
-            }
-        }
-
-        suspend fun addResults(pair: Pair<String, List<SManga>>, isGenre: Boolean = false) {
-            val relatedManga = RelatedManga.Success.fromPair(pair) { mangaList ->
-                mangaList
-                    .filter { it.url.isNotBlank() && it.url != state.manga.url }
-                    .distinctBy { it.url }
-                    .map { it.toDomainManga(state.source.id) }
-                    .let { if (it.isEmpty()) emptyList() else networkToLocalManga(manga = it, updateInfo = false) }
-            }
-            if (!relatedManga.isEmpty) {
-                updateSuccessState { current ->
-                    current.copy(
-                        relatedMangaCollection = current.relatedMangaCollection.orEmpty() + relatedManga.copy(isGenre = isGenre),
-                    )
-                }
-            }
-        }
-
+        if (!suggestionsMutex.tryLock()) return
         try {
+            updateSuccessState { it.copy(isRelatedMangasFetched = false, relatedMangaCollection = null) }
             val source = state.source
-            try {
-                source.getRelatedMangaList(state.manga.toSManga(), ::exceptionHandler) { pair, _ ->
-                    addResults(pair)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                exceptionHandler(e)
-            } catch (e: LinkageError) {
-                exceptionHandler(e)
+            var lastError: Throwable? = null
+
+            fun exceptionHandler(e: Throwable) {
+                logcat(LogPriority.ERROR, e)
+                lastError = e
             }
-            if (successState?.relatedMangaCollection.isNullOrEmpty() && !source.disableRelatedMangas) {
-                val genres = (successState?.manga ?: state.manga).genre.orEmpty()
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .take(3)
-                for (genre in genres) {
-                    try {
-                        val filters = source.filtersForGenre(genre) ?: continue
-                        addResults(genre to source.getSearchManga(1, "", filters).mangas, isGenre = true)
-                        if (!successState?.relatedMangaCollection.isNullOrEmpty()) break
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        exceptionHandler(e)
-                    } catch (e: LinkageError) {
-                        exceptionHandler(e)
+
+            fun hasResults(): Boolean {
+                return successState?.relatedMangaCollection.orEmpty()
+                    .filterIsInstance<RelatedManga.Success>()
+                    .any { !it.isEmpty }
+            }
+
+            suspend fun addResults(pair: Pair<String, List<SManga>>, isGenre: Boolean = false) {
+                val relatedManga = RelatedManga.Success.fromPair(pair) { mangaList ->
+                    mangaList
+                        .filter { it.url.isNotBlank() && it.url != state.manga.url }
+                        .distinctBy { it.url }
+                        .map { it.toDomainManga(source.id) }
+                        .let { if (it.isEmpty()) emptyList() else networkToLocalManga(manga = it, updateInfo = false) }
+                        .filterNot { it.id == state.manga.id }
+                }
+                if (!relatedManga.isEmpty) {
+                    updateSuccessState { current ->
+                        current.copy(
+                            relatedMangaCollection = current.relatedMangaCollection.orEmpty() + relatedManga.copy(isGenre = isGenre),
+                        )
                     }
+                }
+            }
+
+            retryEmptySuggestions {
+                if (!sourcePreferences.relatedMangas().get() || source.disableRelatedMangas) {
+                    return@retryEmptySuggestions true
+                }
+                val latestManga = withIOContext { getMangaAndChapters.awaitManga(mangaId) }
+                try {
+                    source.getRelatedMangaList(latestManga.toSManga(), ::exceptionHandler) { pair, _ ->
+                        addResults(pair)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    exceptionHandler(e)
+                } catch (e: LinkageError) {
+                    exceptionHandler(e)
+                }
+                if (!hasResults()) {
+                    val genres = latestManga.genre.orEmpty().filter { it.isNotBlank() }.distinct().take(3)
+                    for (genre in genres) {
+                        try {
+                            val filters = source.filtersForGenre(genre) ?: continue
+                            addResults(genre to source.getSearchManga(1, "", filters).mangas, isGenre = true)
+                            if (hasResults()) break
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            exceptionHandler(e)
+                        } catch (e: LinkageError) {
+                            exceptionHandler(e)
+                        }
+                    }
+                }
+                hasResults()
+            }
+            if (!hasResults()) {
+                lastError?.let { error ->
+                    val message = with(context) { error.formattedMessage }
+                    screenModelScope.launch { snackbarHostState.showSnackbar(message = message) }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            exceptionHandler(e)
+            logcat(LogPriority.ERROR, e)
         } catch (e: LinkageError) {
-            exceptionHandler(e)
+            logcat(LogPriority.ERROR, e)
         } finally {
             setRelatedMangasFetchedStatus(true)
+            suggestionsMutex.unlock()
             onFinish?.invoke()
         }
     }
@@ -2028,6 +2070,7 @@ class MangaScreenModel(
             val dialog: Dialog? = null,
             val hasPromptedToAddBefore: Boolean = false,
             val hideMissingChapters: Boolean = false,
+            val missingChapterCount: Int = 0,
 
             // SY -->
             val meta: RaisedSearchMetadata?,
@@ -2080,7 +2123,10 @@ class MangaScreenModel(
             }
 
             val chapterListItems by lazy {
-                if (hideMissingChapters) {
+                if (
+                    hideMissingChapters || missingChapterCount == 0 || filterActive ||
+                    !isChapterOrderMonotonic(processedChapters.map { it.chapter.chapterNumber }, manga.sortDescending())
+                ) {
                     return@lazy processedChapters
                 }
 
