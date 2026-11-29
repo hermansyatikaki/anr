@@ -40,6 +40,7 @@ import logcat.LogPriority
 import mihon.domain.extension.model.ChangedExtensionStore
 import mihon.domain.extension.model.label
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
@@ -165,6 +166,17 @@ class ExtensionManager(
         // SY <--
 
         _isInitialized.value = true
+    }
+
+    suspend fun reloadInstalledExtensions() = withIOContext {
+        iconMap.clear()
+        initExtensions()
+        val available = availableExtensionMapFlow.value.values.toList()
+        if (available.isNotEmpty()) {
+            updatedInstalledExtensionsStatuses(available)
+        } else {
+            updatePendingUpdatesCount()
+        }
     }
 
     // EXH -->
