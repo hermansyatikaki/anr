@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.util.fastAny
 import androidx.lifecycle.Lifecycle
@@ -58,6 +57,7 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import eu.kanade.tachiyomi.source.PagePreviewSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.filtersForGenre
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.MetadataSource
@@ -595,6 +595,7 @@ class MangaScreenModel(
             )
             // KMK -->
             launch { syncTrackers() }
+            launchIO { fetchRelatedMangasFromSource() }
             // KMK <--
             updateSuccessState { it.copy(isRefreshingData = false) }
         }
@@ -1156,49 +1157,77 @@ class MangaScreenModel(
         val expandRelatedMangas = uiPreferences.expandRelatedMangas().get()
         if ((!onDemand && !expandRelatedMangas) || manga?.source == MERGED_SOURCE_ID) return
 
-        // start fetching related mangas
-        setRelatedMangasFetchedStatus(false)
+        val state = successState ?: return
+        if (state.isRelatedMangasFetched == false) return
+        if (state.source is StubSource || !sourcePreferences.relatedMangas().get()) return
+        updateSuccessState { it.copy(isRelatedMangasFetched = false, relatedMangaCollection = null) }
 
         fun exceptionHandler(e: Throwable) {
             logcat(LogPriority.ERROR, e)
             val message = with(context) { e.formattedMessage }
-
             screenModelScope.launch {
                 snackbarHostState.showSnackbar(message = message)
             }
         }
-        val state = successState ?: return
-        val relatedMangasEnabled = sourcePreferences.relatedMangas().get()
+
+        suspend fun addResults(pair: Pair<String, List<SManga>>, isGenre: Boolean = false) {
+            val relatedManga = RelatedManga.Success.fromPair(pair) { mangaList ->
+                mangaList
+                    .filter { it.url.isNotBlank() && it.url != state.manga.url }
+                    .distinctBy { it.url }
+                    .map { it.toDomainManga(state.source.id) }
+                    .let { if (it.isEmpty()) emptyList() else networkToLocalManga(manga = it, updateInfo = false) }
+            }
+            if (!relatedManga.isEmpty) {
+                updateSuccessState { current ->
+                    current.copy(
+                        relatedMangaCollection = current.relatedMangaCollection.orEmpty() + relatedManga.copy(isGenre = isGenre),
+                    )
+                }
+            }
+        }
 
         try {
-            if (state.source !is StubSource && relatedMangasEnabled) {
-                state.source.getRelatedMangaList(state.manga.toSManga(), { e -> exceptionHandler(e) }) { pair, _ ->
-                    /* Push found related mangas into collection */
-                    val relatedManga = RelatedManga.Success.fromPair(pair) { mangaList ->
-                        mangaList
-                            .map { it.toDomainManga(state.source.id) }
-                            .distinctBy { it.url }
-                            .let { networkToLocalManga(manga = it, updateInfo = false) }
-                    }
-
-                    updateSuccessState { successState ->
-                        val relatedMangaCollection =
-                            successState.relatedMangaCollection
-                                ?.toMutableStateList()
-                                ?.apply { add(relatedManga) }
-                                ?: listOf(relatedManga)
-                        successState.copy(relatedMangaCollection = relatedMangaCollection)
+            val source = state.source
+            try {
+                source.getRelatedMangaList(state.manga.toSManga(), ::exceptionHandler) { pair, _ ->
+                    addResults(pair)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                exceptionHandler(e)
+            } catch (e: LinkageError) {
+                exceptionHandler(e)
+            }
+            if (successState?.relatedMangaCollection.isNullOrEmpty() && !source.disableRelatedMangas) {
+                val genres = (successState?.manga ?: state.manga).genre.orEmpty()
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .take(3)
+                for (genre in genres) {
+                    try {
+                        val filters = source.filtersForGenre(genre) ?: continue
+                        addResults(genre to source.getSearchManga(1, "", filters).mangas, isGenre = true)
+                        if (!successState?.relatedMangaCollection.isNullOrEmpty()) break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        exceptionHandler(e)
+                    } catch (e: LinkageError) {
+                        exceptionHandler(e)
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             exceptionHandler(e)
+        } catch (e: LinkageError) {
+            exceptionHandler(e)
         } finally {
-            if (onFinish != null) {
-                onFinish()
-            } else {
-                setRelatedMangasFetchedStatus(true)
-            }
+            setRelatedMangasFetchedStatus(true)
+            onFinish?.invoke()
         }
     }
     // KMK <--
@@ -2151,6 +2180,7 @@ sealed interface RelatedManga {
     data class Success(
         val keyword: String,
         val mangaList: List<Manga>,
+        val isGenre: Boolean = false,
     ) : RelatedManga {
         val isEmpty: Boolean
             get() = mangaList.isEmpty()
@@ -2187,11 +2217,7 @@ sealed interface RelatedManga {
 
             return map { relatedManga ->
                 if (relatedManga is Success) {
-                    Success(
-                        relatedManga.keyword,
-                        relatedManga.mangaList
-                            .filter { mangaIds.add(it.id) },
-                    )
+                    relatedManga.copy(mangaList = relatedManga.mangaList.filter { mangaIds.add(it.id) })
                 } else {
                     relatedManga
                 }
